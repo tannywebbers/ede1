@@ -158,8 +158,18 @@ export default function Page() {
           const detail = response?.data?.virtualCardInfo ?? response?.data?.data?.virtualCardInfo ?? response?.virtualCardInfo ?? response?.data?.data ?? response?.data ?? response
           const detailUserId = detail?.userId ?? detail?.virtualCardInfo?.userId
           const matched = Boolean(detailUserId && row.userId && String(detailUserId) === String(row.userId))
-          enriched.push({ ...row, accountNum: detail?.accountNum, accountName: detail?.accountName, bankName: detail?.bankName, detailUserId, _bankMatched: matched, _bankDetailLoaded: true })
-          setLiveLog((log) => [...log, `${matched ? 'SUCCESS' : 'CHECKED'} bank for ${row.orderNum || row.id}: ${detail?.bankName || 'no bank returned'}${matched ? ` (userId ${detailUserId} matched)` : ' (userId did not match)'}`])
+          let repaymentUrl: string | undefined
+          if (row.orderNum) {
+            try {
+              const repayment = await kimbo(`/adminApi/system/loan/collectionAssign/repayment/link?orderNum=${encodeURIComponent(String(row.orderNum))}`, token)
+              repaymentUrl = repayment?.data?.repaymentUrl ?? repayment?.repaymentUrl
+            } catch (e) {
+              const message = e instanceof Error ? e.message : 'request failed'
+              setLiveLog((log) => [...log, `FAILED repayment link for ${row.orderNum}: ${message}`])
+            }
+          }
+          enriched.push({ ...row, accountNum: detail?.accountNum, accountName: detail?.accountName, bankName: detail?.bankName, detailUserId, repaymentUrl, _bankMatched: matched, _bankDetailLoaded: true })
+          setLiveLog((log) => [...log, `${matched ? 'SUCCESS' : 'CHECKED'} bank for ${row.orderNum || row.id}: ${detail?.bankName || 'no bank returned'}${matched ? ` (userId ${detailUserId} matched)` : ' (userId did not match)'}`, `${repaymentUrl ? 'SUCCESS' : 'CHECKED'} repayment link for ${row.orderNum || row.id}: ${repaymentUrl || 'no link returned'}`])
         } catch (e) { const message = e instanceof Error ? e.message : 'request failed'; enriched.push({ ...row, _bankDetailError: message }); setLiveLog((log) => [...log, `FAILED ${row.orderNum || row.id}: ${message}`]) }
       }
       setRows(enriched); setInput(JSON.stringify(enriched, null, 2)); const next = extractFromRawInput(JSON.stringify(enriched), true); setResult(next); setOutput(JSON.stringify(next.records, null, 2)); setOpenOutput(true); setStatus(`Bank update complete: ${enriched.filter((r) => r._bankMatched).length} matched`)

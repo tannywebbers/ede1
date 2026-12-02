@@ -222,6 +222,7 @@ function transformRecord(
     id: typeof raw.id === 'string' ? raw.id : undefined,
     userId: typeof raw.userId === 'string' ? raw.userId : undefined,
     contactlist,
+    repaymentUrl: typeof raw.repaymentUrl === 'string' ? raw.repaymentUrl : undefined,
   }
 }
 
