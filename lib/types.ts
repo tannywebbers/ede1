@@ -16,6 +16,7 @@ export interface LoanRecord {
   userId?: string
   bvn?: string
   contactlist?: string[]
+  repaymentUrl?: string
 }
 
 export interface RawRecord {
