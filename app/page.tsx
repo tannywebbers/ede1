@@ -46,16 +46,18 @@ function downloadFile(name: string, text: string, type = 'text/plain') {
 }
 
 function formatContactRows(rows: ApiRow[]) {
-  const groups = new Map<string, string[]>()
+  const customers = new Map<string, { name: string; phones: Set<string> }>()
   rows.forEach((row) => {
-    const appName = String(row.appName || row.appType || 'Unknown app')
     const customerName = String(row.customerName || row.name || 'Unknown customer').trim()
+    const customerKey = String(row.userId || row.orderNum || customerName)
     const ownPhone = String(row.phone || row.phoneNumber || '').trim()
-    const phones = [...new Set([ownPhone, ...(Array.isArray(row.contactlist) ? row.contactlist : [])].map((phone) => String(phone || '').trim()).filter(Boolean))]
+    const phones = [ownPhone, ...(Array.isArray(row.contactlist) ? row.contactlist : [])].map((phone) => String(phone || '').trim()).filter(Boolean)
     if (!phones.length) return
-    groups.set(appName, [...(groups.get(appName) || []), `${customerName}: ${phones.join(', ')}`])
+    const customer = customers.get(customerKey) || { name: customerName, phones: new Set<string>() }
+    phones.forEach((phone) => customer.phones.add(phone))
+    customers.set(customerKey, customer)
   })
-  return [...groups].map(([appName, contacts]) => `${appName}\n${contacts.join('\n')}`).join('\n\n')
+  return [...customers.values()].map(({ name, phones }) => `${name}\n${[...phones].join('\n')}`).join('\n\n')
 }
 
 export default function Page() {
