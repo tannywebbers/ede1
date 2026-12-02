@@ -45,6 +45,21 @@ function downloadFile(name: string, text: string, type = 'text/plain') {
   const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([text], { type })); link.download = name; link.click(); URL.revokeObjectURL(link.href)
 }
 
+function formatContactRows(rows: ApiRow[]) {
+  const customers = new Map<string, { name: string; phones: Set<string> }>()
+  rows.forEach((row) => {
+    const customerName = String(row.customerName || row.name || 'Unknown customer').trim()
+    const customerKey = String(row.userId || row.orderNum || customerName)
+    const ownPhone = String(row.phone || row.phoneNumber || '').trim()
+    const phones = [ownPhone, ...(Array.isArray(row.contactlist) ? row.contactlist : [])].map((phone) => String(phone || '').trim()).filter(Boolean)
+    if (!phones.length) return
+    const customer = customers.get(customerKey) || { name: customerName, phones: new Set<string>() }
+    phones.forEach((phone) => customer.phones.add(phone))
+    customers.set(customerKey, customer)
+  })
+  return [...customers.values()].map(({ name, phones }) => `${name}\n${[...phones].join('\n')}`).join('\n\n')
+}
+
 export default function Page() {
   const [tab, setTab] = useState<Tab>('whatsapp')
   const [token, setToken] = useState('')
@@ -60,6 +75,7 @@ export default function Page() {
   const [openOutput, setOpenOutput] = useState(false)
   const [mode, setMode] = useState<'personalized' | 'plain'>('personalized')
   const [contactRows, setContactRows] = useState<ApiRow[]>([])
+  const [contactOutputMode, setContactOutputMode] = useState<'json' | 'plain'>('json')
   const [liveLog, setLiveLog] = useState<string[]>([])
   const [template, setTemplate] = useState(TEMPLATES[0])
   const [templateText, setTemplateText] = useState('')
@@ -110,7 +126,15 @@ export default function Page() {
   const loadToken = () => setToken(localStorage.getItem('kimbo-bearer-token') || '')
   const changeTheme = (nextTheme: 'light' | 'dark') => { setTheme(nextTheme); localStorage.setItem('empathy-theme', nextTheme); document.documentElement.classList.toggle('dark', nextTheme === 'dark'); document.documentElement.classList.toggle('light', nextTheme === 'light') }
   const closeAlert = () => { setAlert(null); setError(''); setSaved(false) }
-  const clear = () => { setRows([]); setResult(null); setOutput(''); setInput(''); setError(''); setStatus('Ready') }
+  const changeContactOutputMode = (nextMode: 'json' | 'plain') => {
+    setContactOutputMode(nextMode)
+    if (!contactRows.length) return
+    const next = extractFromRawInput(JSON.stringify(contactRows), true)
+    setResult(next)
+    setOutput(nextMode === 'json' ? JSON.stringify(next.records, null, 2) : formatContactRows(contactRows))
+    setOpenOutput(true)
+  }
+  const clear = () => { setRows([]); setContactRows([]); setResult(null); setOutput(''); setInput(''); setError(''); setStatus('Ready') }
 
   const fetchLive = async () => {
     if (!token.trim()) return setError('Save a bearer token in Settings before fetching.')
@@ -202,7 +226,7 @@ export default function Page() {
         } catch (e) { const message = e instanceof Error ? e.message : 'request failed'; enriched.push({ ...row, contactlist: [], _contactError: message }); setLiveLog((log) => [...log, `FAILED ${row.orderNum || userId}: ${message}`]) }
       }
       setContactRows(enriched); setRows((current) => current.map((row) => enriched.find((item) => String(item.userId) === String(row.userId)) || row))
-      const next = extractFromRawInput(JSON.stringify(enriched), true); setResult(next); setOutput(JSON.stringify(next.records, null, 2)); setOpenOutput(true); setStatus(`Contact update complete: ${enriched.length} customers updated`)
+      const next = extractFromRawInput(JSON.stringify(enriched), true); setResult(next); setOutput(contactOutputMode === 'json' ? JSON.stringify(next.records, null, 2) : formatContactRows(enriched)); setOpenOutput(true); setStatus(`Contact update complete: ${enriched.length} customers updated`)
     } finally { setLoading(false); setTimeout(() => setLiveLog([]), 2500) }
   }
 
@@ -237,7 +261,8 @@ export default function Page() {
       downloadFile(`phone-contacts-${timestamp}.vcf`, vcards.join('\r\n'), 'text/vcard;charset=utf-8')
       return
     }
-    downloadFile(`${tab}-output-${timestamp}.${tab === 'whatsapp' ? 'json' : 'txt'}`, output, tab === 'whatsapp' ? 'application/json' : 'text/plain')
+    const isJsonOutput = tab === 'whatsapp' || (tab === 'contacts' && contactOutputMode === 'json')
+    downloadFile(`${tab}-output-${timestamp}.${isJsonOutput ? 'json' : 'txt'}`, output, isJsonOutput ? 'application/json' : 'text/plain')
   }
 
   return <main className="min-h-screen bg-muted/30 pt-[76px] text-foreground sm:pt-[116px]"><header className="fixed inset-x-0 top-0 z-40 border-b bg-background/95 shadow-sm backdrop-blur"><div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-3 py-3 sm:px-6 sm:py-4"><div className="min-w-0"><p className="truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-primary sm:text-xs sm:tracking-[0.2em]">Empathy Desk Workspace</p><h1 className="truncate text-lg font-semibold tracking-tight sm:text-2xl">Empathy Desk Workspace</h1></div><div className="flex shrink-0 items-center gap-2"><div className="hidden items-center gap-1 rounded-lg border bg-muted/30 p-1 sm:flex">{nav.map(([key, label]) => <button key={key} onClick={() => setTab(key)} className={`rounded-md px-2.5 py-2 text-xs font-medium transition-colors lg:px-3 ${tab === key ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-background hover:text-foreground'}`}>{label}</button>)}</div><Button className="sm:hidden" variant="outline" size="icon" aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X data-icon="inline-start" /> : <Menu data-icon="inline-start" />}</Button></div></div>{menuOpen && <nav className="mx-3 mb-3 grid gap-1 rounded-lg border bg-muted/30 p-2 shadow-sm sm:hidden">{nav.map(([key, label]) => <button key={key} onClick={() => { setTab(key); setMenuOpen(false) }} className={`rounded-md px-3 py-2.5 text-left text-sm font-medium transition-colors ${tab === key ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-background hover:text-foreground'}`}>{label}</button>)}</nav>}</header>
@@ -247,17 +272,19 @@ export default function Page() {
         {(tab === 'whatsapp' || tab === 'phones' || tab === 'contacts') && <Panel title="Input data" open={openInput} onToggle={() => setOpenInput(!openInput)}><textarea value={input} onChange={(e) => setInput(e.target.value)} placeholder="Fetch from Kimbo or paste JSON here" className="min-h-44 w-full rounded-md border bg-background p-3 font-mono text-xs" /></Panel>}
 
         {tab === 'whatsapp' && <div className="mt-4 flex gap-2"><Button variant="outline" onClick={updateContactDetails} disabled={loading}>Update contact list</Button></div>}
+        {tab === 'contacts' && <div className="mt-4 flex flex-wrap items-center gap-2"><Button variant={contactOutputMode === 'json' ? 'default' : 'outline'} onClick={() => changeContactOutputMode('json')}>JSON</Button><Button variant={contactOutputMode === 'plain' ? 'default' : 'outline'} onClick={() => changeContactOutputMode('plain')}>Plain extraction</Button></div>}
         {tab === 'phones' && <div className="mt-4 flex gap-2"><Button variant={mode === 'personalized' ? 'default' : 'outline'} onClick={() => setMode('personalized')}>Personalized</Button><Button variant={mode === 'plain' ? 'default' : 'outline'} onClick={() => setMode('plain')}>Plain</Button></div>}
         {tab === 'sms' && <div className="flex flex-wrap items-end gap-3 rounded-lg border bg-muted/30 p-3 text-sm"><label className="flex flex-col gap-1">Template<select value={template} onChange={(e) => setTemplate(e.target.value)} className="rounded border bg-background px-2 py-2">{TEMPLATES.map((id, i) => <option key={id} value={id}>Template {i + 1} — {id}</option>)}</select></label><Button onClick={loadSmsTemplate} disabled={loading}>Preview template</Button><Button onClick={() => runAction('sms')} disabled={loading}>Send SMS to all</Button></div>}
         {tab === 'remarks' && <div className="grid gap-3 rounded-lg border bg-muted/30 p-3 text-sm sm:grid-cols-2">{[['Reach out by', reachOutBy, setReachOutBy, ['Phone', 'Whatsapp', 'Sms']], ['Contact relations', contactRelations, setContactRelations, ['Self', 'Contact']], ['Contact result', contactResult, setContactResult, ['No Reply']], ['Collection tag', collectionTag, setCollectionTag, ['No Answer', 'Sent Unread', 'Read', 'Unavailable', 'Not on whatsapp']]].map(([label, value, setter, options]: any) => <label key={label as string} className="flex flex-col gap-1">{label as string}<select value={value as string} onChange={(e) => setter(e.target.value)} className="rounded border bg-background px-2 py-2">{options.map((option: string) => <option key={option}>{option}</option>)}</select></label>)}<input placeholder="Remark (optional)" value={remark} onChange={(e) => setRemark(e.target.value)} className="rounded border bg-background px-3 py-2" /><input placeholder="Contact name (optional)" value={contactName} onChange={(e) => setContactName(e.target.value)} className="rounded border bg-background px-3 py-2" /><input placeholder="Contact no. (optional)" value={contactNo} onChange={(e) => setContactNo(e.target.value)} className="rounded border bg-background px-3 py-2" /><Button onClick={() => runAction('remark')} disabled={loading}>Save remarks for all</Button></div>}
         {templateText && <Panel title="SMS template response" open={true} onToggle={() => setTemplateText('')}><pre className="max-h-52 overflow-auto whitespace-pre-wrap text-xs">{templateText}</pre></Panel>}
-        {output && <Panel title="Output" open={openOutput} onToggle={() => setOpenOutput(!openOutput)}><OutputView tab={tab} records={records} output={output} onCopyGroup={(text, label) => { navigator.clipboard.writeText(text); setStatus(`${label} group copied`) }} /></Panel>}
+        {output && <Panel title="Output" open={openOutput} onToggle={() => setOpenOutput(!openOutput)}><OutputView tab={tab} records={records} output={output} contactOutputMode={contactOutputMode} onCopyGroup={(text, label) => { navigator.clipboard.writeText(text); setStatus(`${label} group copied`) }} /></Panel>}
       </>}</section>
       <aside className="space-y-4">{alert && <div role="alert" className={`flex items-start justify-between gap-3 rounded-xl border p-4 text-sm shadow-sm ${alert.type === 'error' ? 'border-destructive/30 bg-destructive/10 text-destructive' : 'border-primary/30 bg-primary/10 text-foreground'}`}><div><p className="font-semibold">{alert.type === 'error' ? 'Request error' : 'Success'}</p><p className="mt-1">{alert.message}</p></div><Button variant="ghost" size="icon" aria-label="Close alert" onClick={closeAlert}><X data-icon="inline-start" /></Button></div>}<div className="rounded-xl border bg-background p-5 shadow-sm"><h3 className="font-semibold">Run summary</h3><div className="mt-4 grid grid-cols-2 gap-3">{[['Cases', rows.length], ['Processed', result?.stats.processedCount || 0], ['Apps', apps.length], ['Warnings', result?.stats.warningCount || rows.filter((r) => r._bankDetailError).length || 0]].map(([label, value]) => <div key={label as string} className="rounded-lg bg-muted/50 p-3"><p className="text-xs text-muted-foreground">{label as string}</p><p className="mt-1 text-xl font-semibold">{value as number}</p></div>)}</div></div></aside></div></main>
 }
 
-function OutputView({ tab, records, output, onCopyGroup }: { tab: Tab; records: LoanRecord[]; output: string; onCopyGroup: (text: string, label: string) => void }) {
+function OutputView({ tab, records, output, contactOutputMode, onCopyGroup }: { tab: Tab; records: LoanRecord[]; output: string; contactOutputMode: 'json' | 'plain'; onCopyGroup: (text: string, label: string) => void }) {
   if (tab === 'whatsapp') return <div className="max-h-[30rem] overflow-auto rounded-md border"><table className="w-full min-w-[760px] text-left text-xs"><thead className="sticky top-0 bg-muted"><tr>{['App','Customer','Phone','Loan ID','Amount','Bank','Account number','Account name'].map((heading) => <th key={heading} className="px-3 py-2 font-semibold">{heading}</th>)}</tr></thead><tbody>{records.map((record) => <tr key={`${record.appType}-${record.loanId}`} className="border-t"><td className="px-3 py-2">{record.appType}</td><td className="px-3 py-2">{record.name}</td><td className="px-3 py-2">{record.phone}</td><td className="px-3 py-2">{record.loanId}</td><td className="px-3 py-2">{record.amount}</td><td className="px-3 py-2">{record.accountDetails[0]?.bank || '—'}</td><td className="px-3 py-2">{record.accountDetails[0]?.accountNumber || '—'}</td><td className="px-3 py-2">{record.accountDetails[0]?.accountName || '—'}</td></tr>)}</tbody></table></div>
+  if (tab === 'contacts' && contactOutputMode === 'json') return <pre className="max-h-[30rem] overflow-auto whitespace-pre-wrap rounded-md bg-muted/40 p-4 text-xs">{output}</pre>
   if (tab === 'phones' || tab === 'contacts') return <div className="grid gap-3">{output.split(/\n\n+/).filter(Boolean).map((group) => { const [app, ...lines] = group.split('\n'); return <div key={app} className="rounded-md border bg-muted/20"><div className="flex items-center justify-between border-b px-3 py-2"><span className="font-semibold">{app}</span><Button variant="outline" size="sm" onClick={() => onCopyGroup(lines.join('\n'), app)}><Copy data-icon="inline-start" />Copy group</Button></div><pre className="whitespace-pre-wrap p-3 text-xs">{lines.join('\n')}</pre></div> })}</div>
   return <pre className="max-h-[30rem] overflow-auto whitespace-pre-wrap rounded-md bg-muted/40 p-4 text-xs">{output}</pre>
 }
