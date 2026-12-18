@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { extractFromRawInput } from '@/lib/extractor'
 import { parseAmount } from '@/lib/amount'
+import { parsePhoneNumber } from '@/lib/phone'
 import { EXAMPLE_DATA } from '@/lib/example-data'
 import type { ExtractionResult, LoanRecord } from '@/lib/types'
 import { Button } from '@/components/ui/button'
@@ -50,8 +51,8 @@ function formatContactRows(rows: ApiRow[]) {
   rows.forEach((row) => {
     const customerName = String(row.customerName || row.name || 'Unknown customer').trim()
     const customerKey = String(row.userId || row.orderNum || customerName)
-    const ownPhone = String(row.phone || row.phoneNumber || '').trim()
-    const phones = [ownPhone, ...(Array.isArray(row.contactlist) ? row.contactlist : [])].map((phone) => String(phone || '').trim()).filter(Boolean)
+    const ownPhone = parsePhoneNumber(row.phone || row.phoneNumber, true)
+    const phones = [ownPhone, ...(Array.isArray(row.contactlist) ? row.contactlist : []).map((phone) => parsePhoneNumber(phone, true))].filter(Boolean)
     if (!phones.length) return
     const customer = customers.get(customerKey) || { name: customerName, phones: new Set<string>() }
     phones.forEach((phone) => customer.phones.add(phone))
@@ -119,7 +120,7 @@ export default function Page() {
     const limit = topFilter === 'custom' ? Number.parseInt(customFilter, 10) : Number.parseInt(topFilter, 10)
     return topFilter === 'all' || !Number.isFinite(limit) || limit <= 0 ? source : source.slice(0, limit)
   }, [rows, topFilter, customFilter])
-  const records = useMemo(() => result?.records ?? filteredRows.map((r) => ({ loanId: String(r.orderNum ?? ''), name: String(r.customerName ?? r.name ?? ''), phone: String(r.phone ?? r.phoneNumber ?? ''), amount: Number(r.inpayAmount ?? 0), appType: String(r.appName ?? ''), dayType: Number(r.overdueDays ?? 0), accountDetails: r.accountNum ? [{ bank: r.bankName, accountNumber: r.accountNum, accountName: r.accountName }] : [] } as LoanRecord)), [result, filteredRows])
+  const records = useMemo(() => result?.records ?? filteredRows.map((r) => ({ loanId: String(r.orderNum ?? ''), name: String(r.customerName ?? r.name ?? ''), phone: parsePhoneNumber(r.phone ?? r.phoneNumber, true), amount: Number(r.inpayAmount ?? 0), appType: String(r.appName ?? ''), dayType: Number(r.overdueDays ?? 0), accountDetails: r.accountNum ? [{ bank: r.bankName, accountNumber: r.accountNum, accountName: r.accountName }] : [] } as LoanRecord)), [result, filteredRows])
   const apps = useMemo(() => [...new Set(rows.map((row) => String(row.appName || 'Unknown app')))], [rows])
 
   const saveToken = () => { localStorage.setItem('kimbo-bearer-token', token.trim()); setSaved(true); setStatus('Bearer token saved in browser cache') }
@@ -201,9 +202,10 @@ export default function Page() {
   }
 
   const extractPhones = () => {
+    const source = sourceRows()
     const grouped = new Map<string, string[]>()
-    sourceRows().forEach((row) => { const app = String(row.appName || 'Unknown app'); const phone = String(row.phone || row.phoneNumber || '').trim(); if (phone) grouped.set(app, [...(grouped.get(app) || []), phone]) })
-    const text = [...grouped].map(([app, phones]) => `${app}\n${[...new Set(phones)].map((phone) => { const row = sourceRows().find((candidate) => String(candidate.phone || candidate.phoneNumber || '').trim() === phone); return mode === 'personalized' ? `${String(row?.customerName || 'Unknown customer').trim()}:${phone}` : phone }).join('\n')}`).join('\n\n'); setOutput(text); setOpenOutput(true); setStatus(`Extracted ${mode} phones for ${grouped.size} apps`)
+    source.forEach((row) => { const app = String(row.appName || 'Unknown app'); const phone = parsePhoneNumber(row.phone || row.phoneNumber, true); if (phone) grouped.set(app, [...(grouped.get(app) || []), phone]) })
+    const text = [...grouped].map(([app, phones]) => `${app}\n${[...new Set(phones)].map((phone) => { const row = source.find((candidate) => parsePhoneNumber(candidate.phone || candidate.phoneNumber, true) === phone); return mode === 'personalized' ? `${String(row?.customerName || 'Unknown customer').trim()}:${phone}` : phone }).join('\n')}`).join('\n\n'); setOutput(text); setOpenOutput(true); setStatus(`Extracted ${mode} phones for ${grouped.size} apps`)
   }
 
   const updateContactDetails = async () => {
@@ -221,7 +223,7 @@ export default function Page() {
           const data = response?.data || response
           const contactSources = Array.isArray(data) ? data : [...(data?.contactList || []), ...(data?.emergencyContact || []), ...(data?.list || [])]
           const contacts = contactSources.flatMap((entry: ApiRow) => Array.isArray(entry) ? entry : [entry])
-          const contactlist = [...new Set(contacts.map((c: ApiRow) => String(c.contactNo || c.contactPhone || c.phone || '').trim()).filter(Boolean))]
+          const contactlist = [...new Set(contacts.map((c: ApiRow) => parsePhoneNumber(c.contactNo || c.contactPhone || c.phone, true)).filter(Boolean))]
           enriched.push({ ...row, contactlist }); setLiveLog((log) => [...log, `SUCCESS ${row.orderNum || userId}: ${contactlist.length} contacts`])
         } catch (e) { const message = e instanceof Error ? e.message : 'request failed'; enriched.push({ ...row, contactlist: [], _contactError: message }); setLiveLog((log) => [...log, `FAILED ${row.orderNum || userId}: ${message}`]) }
       }
@@ -254,7 +256,7 @@ export default function Page() {
       const escapeVCard = (value: string) => value.replaceAll('\\', '\\\\').replaceAll(';', '\\;').replaceAll(',', '\\,').replaceAll('\n', '\\n')
       const vcards = sourceRows().flatMap((row) => {
         const name = String(row.customerName || row.name || 'Unknown customer').trim()
-        const phone = String(row.phone || row.phoneNumber || '').trim()
+        const phone = parsePhoneNumber(row.phone || row.phoneNumber, true)
         if (!phone) return []
         return ['BEGIN:VCARD', 'VERSION:3.0', `FN:${escapeVCard(name)}`, `N:${escapeVCard(name)};;;;`, `TEL;TYPE=CELL:${escapeVCard(phone)}`, 'END:VCARD'].join('\r\n')
       })
