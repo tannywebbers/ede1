@@ -178,7 +178,7 @@ function transformRecord(
     ? undefined
     : identityNo
   const contactlist = Array.isArray(raw.contactlist)
-    ? [...new Set(raw.contactlist.map((value) => String(value ?? '').trim()).filter(Boolean))]
+    ? [...new Set(raw.contactlist.map((value) => parsePhoneNumber(value, true)).filter(Boolean))]
     : undefined
   const accountDetails = []
   const virtualCard = raw.virtualCardInfo && typeof raw.virtualCardInfo === 'object'

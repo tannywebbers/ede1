@@ -34,5 +34,9 @@ export function parsePhoneNumber(value: unknown, normalize: boolean): string {
   const phone = String(value).trim()
   if (!phone) return ''
 
-  return normalize ? normalizeNigerianPhone(phone) : phone
+  if (!normalize) return phone
+
+  const normalized = normalizeNigerianPhone(phone)
+  if (!normalized || !/\d/.test(normalized) || normalized.startsWith('0')) return normalized
+  return `0${normalized}`
 }
